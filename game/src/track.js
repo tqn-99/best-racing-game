@@ -1,149 +1,185 @@
-// Track geometry for Sunset Ridge GP.
-// A closed Catmull-Rom spline through TRACK_POINTS is sampled into a dense
-// polyline; everything else (lap detection, AI racing line, wall collision,
-// minimap, curbs) reads from that polyline.
-import { CONFIG, TRACK_POINTS, SEED } from './config.js';
-import { mulberry32, range, wrap, clamp } from './random.js';
+// Mountain ridge track for Sunset Ridge GP 3D.
+// Pseudo-3D road: a list of segments, each with a curve and an elevation.
+// The road is a closed loop: the last segment joins the first, so lap
+// counting is just distance travelled. All decoration is seeded, so the
+// track is identical on every run.
+import { CONFIG, SEED } from './config.js';
+import { mulberry32, range, clamp, wrap } from './random.js';
 
-const SAMPLES_PER_SEGMENT = 24;
-
-function catmullRom(p0, p1, p2, p3, t) {
-  const t2 = t * t, t3 = t2 * t;
-  const x = 0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t +
-    (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 +
-    (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
-  const y = 0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t +
-    (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 +
-    (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
-  return [x, y];
-}
-
-function buildCenterline() {
-  const pts = TRACK_POINTS;
-  const n = pts.length;
-  const center = [];
-  for (let i = 0; i < n; i++) {
-    const p0 = pts[wrap(i - 1, n)], p1 = pts[i];
-    const p2 = pts[wrap(i + 1, n)], p3 = pts[wrap(i + 2, n)];
-    for (let s = 0; s < SAMPLES_PER_SEGMENT; s++) {
-      center.push(catmullRom(p0, p1, p2, p3, s / SAMPLES_PER_SEGMENT));
-    }
-  }
-  return center;
-}
+function easeIn(a, b, t) { return a + (b - a) * t * t; }
+function easeInOut(a, b, t) { return a + (b - a) * (-Math.cos(t * Math.PI) / 2 + 0.5); }
 
 export class Track {
   constructor() {
-    this.center = buildCenterline();
-    this.count = this.center.length;
-    // Cumulative distance along the loop + per-sample tangent/curvature.
-    this.cum = new Float64Array(this.count + 1);
-    this.tangent = new Float64Array(this.count);   // heading angle
-    this.curv = new Float64Array(this.count);      // |d heading / d distance|
-    let total = 0;
-    for (let i = 0; i < this.count; i++) {
-      const a = this.center[i], b = this.center[wrap(i + 1, this.count)];
-      const dx = b[0] - a[0], dy = b[1] - a[1];
-      const d = Math.hypot(dx, dy);
-      total += d;
-      this.cum[i + 1] = total;
-      this.tangent[i] = Math.atan2(dy, dx);
-    }
-    this.length = total;
-    const stepLen = total / this.count;
-    for (let i = 0; i < this.count; i++) {
-      const a0 = this.tangent[wrap(i - 2, this.count)];
-      const a1 = this.tangent[wrap(i + 2, this.count)];
-      let d = a1 - a0;
-      while (d > Math.PI) d -= Math.PI * 2;
-      while (d < -Math.PI) d += Math.PI * 2;
-      // Curvature = |d heading| / arc length, i.e. ~1 / corner radius.
-      this.curv[i] = Math.abs(d) / (4 * stepLen);
-    }
-    // Checkpoints: 8 equal slices of the loop (start/finish is slice 0).
-    this.checkpoints = [];
-    for (let k = 1; k <= 7; k++) {
-      this.checkpoints.push(Math.floor((this.count * k) / 8));
-    }
-    this.startIndex = 0;
-    this.decor = this.buildDecor();
+    this.segments = [];
+    this.lastY = 0;
+    this.rng = mulberry32(SEED);
+    this.build();
+    this.decorate();
+    this.buildMinimap();
+    this.length = this.segments.length * CONFIG.SEGMENT_LENGTH;
+    // Sunset straight: the long flat section the cover shot is staged on.
+    this.sunsetStart = this.sunsetStartSeg * CONFIG.SEGMENT_LENGTH;
+    this.sunsetEnd = this.sunsetEndSeg * CONFIG.SEGMENT_LENGTH;
   }
 
-  // Distance along the loop (px) for a sample index.
-  distAt(index) { return this.cum[wrap(index, this.count)]; }
+  addSegment(curve, y) {
+    const n = this.segments.length;
+    this.segments.push({
+      index: n,
+      curve,
+      p1: { world: { x: 0, y: this.lastY, z: n * CONFIG.SEGMENT_LENGTH }, camera: {}, screen: {} },
+      p2: { world: { x: 0, y, z: (n + 1) * CONFIG.SEGMENT_LENGTH }, camera: {}, screen: {} },
+      sprites: [],
+      cars: [],
+      clip: 0,
+      fog: 0,
+    });
+    this.lastY = y;
+  }
 
-  // Sample index nearest to a world point. `hint` is the last known index;
-  // a local search around it is tried first, then a coarse global search.
-  nearest(x, y, hint = -1) {
-    const c = this.center, n = this.count;
-    let best = -1, bestD = Infinity;
-    const consider = (i) => {
-      const dx = c[i][0] - x, dy = c[i][1] - y;
-      const d = dx * dx + dy * dy;
-      if (d < bestD) { bestD = d; best = i; }
-    };
-    if (hint >= 0) {
-      for (let k = -60; k <= 60; k++) consider(wrap(hint + k, n));
-      // Local hit is trustworthy when the point is on or near the road.
-      if (bestD < (CONFIG.ROAD_HALF + 140) ** 2) return { index: best, dist: Math.sqrt(bestD) };
+  // One road section: ease into the curve, hold it, ease out; the
+  // elevation change is spread over the whole section.
+  addRoad(enter, hold, leave, curve, y) {
+    const startY = this.lastY;
+    const endY = startY + y;
+    const total = enter + hold + leave;
+    for (let n = 0; n < enter; n++) {
+      this.addSegment(easeIn(0, curve, n / enter), easeInOut(startY, endY, n / total));
     }
-    best = -1; bestD = Infinity;
-    for (let i = 0; i < n; i += 2) consider(i);
-    consider(wrap(best - 1, n)); consider(wrap(best + 1, n));
-    return { index: best, dist: Math.sqrt(bestD) };
+    for (let n = 0; n < hold; n++) {
+      this.addSegment(curve, easeInOut(startY, endY, (enter + n) / total));
+    }
+    for (let n = 0; n < leave; n++) {
+      this.addSegment(easeInOut(curve, 0, n / leave), easeInOut(startY, endY, (enter + hold + n) / total));
+    }
   }
 
-  // Unit normal (left of travel) at a sample, for wall pushback and curbs.
-  normalAt(index) {
-    const a = this.tangent[wrap(index, this.count)];
-    return [-Math.sin(a), Math.cos(a)];
+  build() {
+    // Start/finish straight (gantry + grandstands live here).
+    this.addRoad(20, 30, 20, 0, 0);
+    // Climb, gentle right, up the ridge.
+    this.addRoad(20, 30, 20, 2, 60);
+    // Left sweeper along the ridge.
+    this.addRoad(15, 40, 15, -3, 30);
+    // Right ridge run, cresting then dropping.
+    this.addRoad(15, 35, 15, 4, -40);
+    // Hairpin descent, sharp left.
+    this.addRoad(10, 20, 10, -6, -50);
+    // S-curves through the valley, right then left.
+    this.addRoad(15, 25, 15, 3, 0);
+    this.addRoad(15, 25, 15, -3, 0);
+    // Forest climb back up.
+    this.addRoad(20, 30, 20, 2, 70);
+    // Sunset straight: long, flat, descending gently back to y = 0,
+    // heading straight into the low sun. The cover shot lives here.
+    this.sunsetStartSeg = this.segments.length;
+    this.addRoad(15, 40, 15, 0, -70);
+    this.sunsetEndSeg = this.segments.length;
   }
 
-  pointAt(index) { return this.center[wrap(index, this.count)]; }
+  decorate() {
+    const rng = this.rng;
+    const N = this.segments.length;
+    // Start gantry + grandstands on the start straight.
+    this.segments[2].sprites.push({ type: 'gantry', offset: 0 });
+    for (let i = 8; i < 46; i += 6) {
+      this.segments[i].sprites.push({ type: 'stand', offset: -1.7 });
+      this.segments[i + 3].sprites.push({ type: 'stand', offset: 1.7 });
+    }
+    // Billboards naming the corners.
+    const boards = [
+      [60, 'SUNSET RIDGE'],
+      [150, 'TURN 1 HAIRPIN'],
+      [300, 'S-CURVES'],
+      [430, 'SUNSET SWEEPER'],
+    ];
+    for (const [seg, text] of boards) {
+      this.segments[seg % N].sprites.push({ type: 'board', offset: 1.5, text });
+    }
+    // Pines and rocks along the whole road, denser in the forest climb.
+    for (let n = 0; n < N; n++) {
+      const seg = this.segments[n];
+      const forest = n >= 380 && n < 450;
+      const density = forest ? 0.55 : 0.28;
+      if (rng() < density) {
+        const side = rng() < 0.5 ? -1 : 1;
+        const count = 1 + Math.floor(rng() * (forest ? 3 : 2));
+        for (let k = 0; k < count; k++) {
+          seg.sprites.push({
+            type: 'pine',
+            offset: side * range(rng, 1.35, 3.4),
+            scale: range(rng, 0.7, 1.5),
+          });
+        }
+      }
+      if (rng() < 0.06) {
+        const side = rng() < 0.5 ? -1 : 1;
+        seg.sprites.push({ type: 'rock', offset: side * range(rng, 1.3, 2.6), scale: range(rng, 0.5, 1.1) });
+      }
+    }
+  }
 
-  // Grid slot: row behind the start line, lateral offset from the centre.
+  // Top-down schematic of the loop for the minimap: integrate the curve
+  // into a heading, trace the centreline, then close the loop by
+  // distributing the endpoint error evenly along the points.
+  buildMinimap() {
+    const N = this.segments.length;
+    const pts = [];
+    let heading = 0;
+    let x = 0;
+    let z = 0;
+    // Total curve turns the loop once; scale so the heading turns 2*PI.
+    let totalCurve = 0;
+    for (const s of this.segments) totalCurve += s.curve;
+    const k = totalCurve === 0 ? 0 : (Math.PI * 2) / (totalCurve * CONFIG.SEGMENT_LENGTH);
+    for (const s of this.segments) {
+      heading += s.curve * CONFIG.SEGMENT_LENGTH * k;
+      x += Math.cos(heading) * CONFIG.SEGMENT_LENGTH;
+      z += Math.sin(heading) * CONFIG.SEGMENT_LENGTH;
+      pts.push({ x, z });
+    }
+    const errX = pts[N - 1].x - pts[0].x;
+    const errZ = pts[N - 1].z - pts[0].z;
+    for (let i = 0; i < N; i++) {
+      pts[i].x -= (errX * i) / N;
+      pts[i].z -= (errZ * i) / N;
+    }
+    this.mapPoints = pts;
+    // Normalise to a unit box for the renderer.
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const p of pts) {
+      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+    }
+    this.mapBox = { minX, maxX, minZ, maxZ };
+  }
+
+  findSegment(z) {
+    const n = this.segments.length;
+    return this.segments[wrap(Math.floor(z / CONFIG.SEGMENT_LENGTH), n)];
+  }
+
+  // Grid slots for the race start: two cars per row, player last (row 6).
+  // Start grid: two cars per row, 200 units apart, player (slot 5) alone
+  // in the last row — a car sharing the player's exact z would project
+  // with a zero camera distance and blow up to an infinite screen width.
   gridSlot(slot) {
-    const back = 46 + Math.floor(slot / 2) * 74;
-    const lat = (slot % 2 === 0 ? -1 : 1) * 44;
-    const idx = wrap(this.startIndex - Math.round(back / (this.length / this.count)), this.count);
-    const [x, y] = this.pointAt(idx);
-    const [nx, ny] = this.normalAt(idx);
-    return { x: x + nx * lat, y: y + ny * lat, angle: this.tangent[idx] };
+    if (slot === 5) return { z: -1000, x: 0.35 };
+    const row = Math.floor(slot / 2);
+    const side = slot % 2 === 0 ? -0.35 : 0.35;
+    return { z: -400 - row * 200, x: side };
   }
 
-  // Deterministic decoration: grass patches, gravel traps, trees, tyre
-  // stacks and a grandstand — all seeded, so screenshots are reproducible.
-  buildDecor() {
-    const rng = mulberry32(SEED);
-    const grass = [], gravel = [], trees = [], stacks = [], stands = [];
-    for (let i = 0; i < 90; i++) {
-      grass.push({ x: range(rng, 80, CONFIG.WORLD_W - 80), y: range(rng, 80, CONFIG.WORLD_H - 80),
-        r: range(rng, 40, 170), tone: rng() });
+  // Max |curve| in the next `count` segments from z — for AI braking.
+  curveAhead(z, count) {
+    const n = this.segments.length;
+    const start = wrap(Math.floor(z / CONFIG.SEGMENT_LENGTH), n);
+    let m = 0;
+    for (let i = 0; i < count; i++) {
+      const c = Math.abs(this.segments[(start + i) % n].curve);
+      if (c > m) m = c;
     }
-    // Gravel traps outside the hairpin (east) and the top sweeper.
-    const trapSpots = [[3220, 1420], [3180, 1750], [1560, 380], [420, 1450], [2920, 820]];
-    for (const [tx, ty] of trapSpots) {
-      gravel.push({ x: tx, y: ty, r: range(rng, 150, 210) });
-    }
-    // Trees: keep them off the road (checked against the centreline).
-    let placed = 0, guard = 0;
-    while (placed < 64 && guard++ < 900) {
-      const x = range(rng, 60, CONFIG.WORLD_W - 60), y = range(rng, 60, CONFIG.WORLD_H - 60);
-      const near = this.nearest(x, y);
-      if (near.dist < CONFIG.ROAD_HALF + 70) continue;
-      trees.push({ x, y, r: range(rng, 17, 30), tone: rng() });
-      placed++;
-    }
-    // Tyre stacks guarding the outside of the hairpin and the chicane.
-    for (const idx of [70, 74, 78, 150, 154, 158, 250, 254]) {
-      const [x, y] = this.pointAt(idx);
-      const [nx, ny] = this.normalAt(idx);
-      stacks.push({ x: x + nx * (CONFIG.ROAD_HALF + 42), y: y + ny * (CONFIG.ROAD_HALF + 42) });
-    }
-    // Grandstand along the main straight (south side, above the pits).
-    for (let i = 0; i < 5; i++) {
-      stands.push({ x: 1050 + i * 300, y: 2280 });
-    }
-    return { grass, gravel, trees, stacks, stands };
+    return m;
   }
 }
