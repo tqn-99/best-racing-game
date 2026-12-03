@@ -48,11 +48,12 @@ export class Particles {
   }
 
   draw(ctx) {
-    // Tyre marks first (under everything).
+    // Tyre marks first (under everything). Dark and wide enough to read
+    // as a drift trail on the asphalt, not a faint smudge.
     ctx.lineCap = 'round';
     for (const m of this.marks) {
-      ctx.strokeStyle = `rgba(20,20,24,${Math.min(0.55, m.life / 9 * 0.55)})`;
-      ctx.lineWidth = 7;
+      ctx.strokeStyle = `rgba(15,15,18,${Math.min(0.72, m.life / 9 * 0.72)})`;
+      ctx.lineWidth = 8;
       ctx.beginPath(); ctx.moveTo(m.x1, m.y1); ctx.lineTo(m.x2, m.y2); ctx.stroke();
     }
     // Dust.

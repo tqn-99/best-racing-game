@@ -38,14 +38,14 @@ export const CONFIG = {
   // Camera.
   CAM_LOOKAHEAD: 0.28,            // seconds of velocity to look ahead
 
-  // Sunset palette.
+  // Sunset palette — warm, sun-baked: the race happens in low evening light.
   PALETTE: {
-    grass: '#5d7a33',
-    grassDark: '#52702c',
-    grassWarm: '#6d8a3a',
+    grass: '#6b7c33',
+    grassDark: '#5d7029',
+    grassWarm: '#7d8a3c',
     gravel: '#b99a68',
-    asphalt: '#3a3d44',
-    asphaltEdge: '#2c2e34',
+    asphalt: '#403c3a',
+    asphaltEdge: '#2e2a28',
     lineWhite: '#e8e6da',
     lineYellow: '#e8c33a',
     curbRed: '#d8443a',

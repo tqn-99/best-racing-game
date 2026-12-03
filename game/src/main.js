@@ -59,6 +59,9 @@ input.onKey = ((prev) => (code) => {
 })(input.onKey);
 
 if (shotName) {
+  // Staged screenshots: hide the status bar so the canvas fills the whole
+  // 1280x720 viewport — the bar's top edge used to clip into every shot.
+  if (statusEl) statusEl.style.display = 'none';
   const director = makeShotDirector(world, shotName);
   director.run();
   let paints = 0;

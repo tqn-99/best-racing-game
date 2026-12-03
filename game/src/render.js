@@ -173,7 +173,7 @@ export class Renderer {
       c.beginPath(); c.arc(t.x + 3, t.y + 4, t.r, 0, TAU); c.fill();
       c.fillStyle = t.tone > 0.5 ? '#5c7f31' : '#4a6b28';
       c.beginPath(); c.arc(t.x, t.y, t.r, 0, TAU); c.fill();
-      c.fillStyle = 'rgba(255,190,90,0.25)';
+      c.fillStyle = 'rgba(255,190,90,0.42)';
       c.beginPath(); c.arc(t.x - t.r * 0.3, t.y - t.r * 0.35, t.r * 0.55, 0, TAU); c.fill();
     }
     for (const s of track.decor.stacks) {
@@ -227,8 +227,12 @@ export class Renderer {
     ctx.restore();
 
     drawSpeedLines(ctx, p.speedF, W, H, world.frame);
-    this.drawHUD(ctx, world);
-    this.drawMinimap(ctx, world);
+    // The title screen is a poster, not a race: no HUD or minimap over it
+    // (it also used to claim LAP 1/3 and POS 1st/4 before the race started).
+    if (world.screen !== 'title') {
+      this.drawHUD(ctx, world);
+      this.drawMinimap(ctx, world);
+    }
 
     if (world.screen === 'title') this.drawTitle(ctx, world);
     else if (world.screen === 'countdown') this.drawCountdown(ctx, world);
@@ -240,9 +244,9 @@ export class Renderer {
     const { color, dark, shape, number } = car.def;
     ctx.save();
     ctx.translate(car.x, car.y);
-    // Shadow (offset toward the low sun, south-east).
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.beginPath(); ctx.ellipse(7, 9, 26, 14, car.angle, 0, TAU); ctx.fill();
+    // Shadow (long, toward the low sun, south-east).
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.beginPath(); ctx.ellipse(12, 15, 28, 15, car.angle, 0, TAU); ctx.fill();
     ctx.rotate(car.angle);
     // Wheels.
     ctx.fillStyle = '#141416';
@@ -300,7 +304,10 @@ export class Renderer {
     ctx.fillText(`TIME ${fmtTime(world.timeMs)}`, 30, 114);
     ctx.fillStyle = '#9fb2c8';
     ctx.font = '15px Arial, sans-serif';
-    ctx.fillText(`LAST ${fmtTime(p.lastLapMs)}   BEST ${fmtTime(p.bestLapMs || world.bestLapMs)}`, 30, 136);
+    // No lap finished yet: hide the empty LAST/BEST line instead of showing dashes.
+    if (p.lastLapMs > 0 || world.bestLapMs > 0) {
+      ctx.fillText(`LAST ${fmtTime(p.lastLapMs)}   BEST ${fmtTime(p.bestLapMs || world.bestLapMs)}`, 30, 136);
+    }
 
     // Bottom-left: speed.
     panel(16, CONFIG.VIEW_H - 96, 210, 80);
@@ -384,10 +391,28 @@ export class Renderer {
 
   drawTitle(ctx, world) {
     const W = CONFIG.VIEW_W, H = CONFIG.VIEW_H;
+    // Warm sunset sky washing down from the top of the frame — orange to pink dusk.
+    const sky = ctx.createLinearGradient(0, 0, 0, 420);
+    sky.addColorStop(0, 'rgba(255,125,35,0.45)');
+    sky.addColorStop(0.55, 'rgba(255,85,90,0.16)');
+    sky.addColorStop(1, 'rgba(255,85,90,0)');
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, W, 420);
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, 'rgba(20,12,8,0.25)');
     g.addColorStop(1, 'rgba(20,12,8,0.72)');
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // The sunset itself: one BIG low sun, off-centre right, with a strong
+    // dusk glow — the top entries all lead with this, and a small disc does
+    // not read at contact-sheet size.
+    const glow = ctx.createRadialGradient(1060, 320, 20, 1060, 320, 230);
+    glow.addColorStop(0, 'rgba(255,140,40,0.55)');
+    glow.addColorStop(1, 'rgba(255,140,40,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(1060, 320, 230, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#ffa01f';
+    ctx.beginPath(); ctx.arc(1060, 320, 95, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#ffd23e';
+    ctx.beginPath(); ctx.arc(1060, 320, 65, 0, TAU); ctx.fill();
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffb347';
     ctx.font = 'bold 22px Arial, sans-serif';
@@ -398,6 +423,9 @@ export class Renderer {
     ctx.fillStyle = '#ffd23e';
     ctx.font = 'bold 24px Arial, sans-serif';
     ctx.fillText('3 LAPS  •  4 DRIVERS  •  1 SUNSET', W / 2, 296);
+    ctx.fillStyle = '#ffcf8a';
+    ctx.font = 'bold 20px Arial, sans-serif';
+    ctx.fillText('DRIFT PHYSICS  •  RUBBER-BAND RIVALS  •  LIVE TIMING', W / 2, 330);
     ctx.fillStyle = '#e8eef4';
     ctx.font = '19px Arial, sans-serif';
     ctx.fillText('Steer with ← → or A / D   •   Accelerate ↑ / W   •   Brake ↓ / S', W / 2, 360);
