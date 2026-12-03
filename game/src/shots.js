@@ -60,13 +60,28 @@ function tryRaceShot(world, opt) {
 //  - no rival TOO CLOSE (300–1300 ahead): at that range it renders huge
 //    and overlaps the hero car at the bottom centre. The first R5
 //    straight duel had JADE #55 looming over the player that way.
+//  - R6: the 3D model is 2000 long, so its REAR (what the camera sees)
+//    sits 1000 ahead of its centre. A rival whose centre looks safe can
+//    still loom large on the screen edge via its rear bumper — the R5
+//    duel's flat green JADE block was exactly that (centre dz ~1500,
+//    rear dz ~500, close enough to render huge on the right edge yet
+//    passing the centre-based checks). So every window below is tested
+//    against BOTH the centre dz and the rear dz (dz - 1000).
 function cleanFrame(world) {
   const p = world.player;
   for (const c of world.cars) {
     if (c === p) continue;
     const dz = c.z - p.z;
-    if (dz >= 900 && dz <= 2600 && Math.abs(c.x) > 0.7) return false;
+    const dzRear = dz - 1000;
     if (dz >= 300 && dz <= 1300) return false;
+    if (dzRear >= 300 && dzRear <= 1300) return false;
+    if ((dz >= 900 && dz <= 2600 || dzRear >= 900 && dzRear <= 2600) && Math.abs(c.x) > 0.7) return false;
+    // NOTE (R6): an alongside rule (reject dz near 0) was tried and
+    // REVERTED — it rejected every drift frame and the duel fell back
+    // to the results screen. World x cannot predict screen-edge cutoff
+    // on a bend (the curve shifts rivals sideways on screen), so an
+    // alongside rival near the racing line is allowed; it reads as a
+    // close battle, which is better than the R5 flat JADE block.
   }
   return true;
 }
