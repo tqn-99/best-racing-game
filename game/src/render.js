@@ -77,6 +77,13 @@ export class Renderer {
 
     this.drawRace(world);
 
+    // Speed lines go under the HUD/overlays: they convey speed at the
+    // screen edges, but must not streak across the HUD panels or the
+    // countdown text (a streak over "LAP 2/3" reads as a defect).
+    if (world.screen === SCREENS.RACE || world.screen === SCREENS.COUNTDOWN) {
+      drawSpeedLines(ctx, speedPercent, W, H, world.frame);
+    }
+
     if (world.screen === SCREENS.TITLE) this.drawTitle(world);
     else if (world.screen === SCREENS.COUNTDOWN) this.drawCountdown(world);
     else if (world.screen === SCREENS.OVER) this.drawResults(world);
@@ -84,9 +91,6 @@ export class Renderer {
       this.drawHUD(world);
       if (world.events.bestLap) this.drawBanner('★ BEST LAP! ★');
       if (p.offroad) this.drawBanner('OFF TRACK — SLOW!');
-    }
-    if (world.screen === SCREENS.RACE || world.screen === SCREENS.COUNTDOWN) {
-      drawSpeedLines(ctx, speedPercent, W, H, world.frame);
     }
   }
 
@@ -130,6 +134,39 @@ export class Renderer {
     // Mountain ridges: periodic sine ridges so they tile seamlessly.
     this.drawRidge(0.16, 150, CONFIG.PALETTE.mountainFar, 3, 0.9);
     this.drawRidge(0.34, 110, CONFIG.PALETTE.mountainNear, 5, 1.4);
+
+    // A few birds high over the ridge — a small, living detail.
+    this.drawBirds();
+  }
+
+  // Bird silhouettes at fixed seeded positions (deterministic, so a
+  // staged screenshot is reproducible). Subtle: dark against the sky.
+  drawBirds() {
+    const ctx = this.ctx;
+    const birds = [
+      { x: 0.14, y: 0.10, s: 1.0 },
+      { x: 0.23, y: 0.16, s: 0.8 },
+      { x: 0.34, y: 0.08, s: 1.1 },
+      { x: 0.52, y: 0.13, s: 0.9 },
+      { x: 0.86, y: 0.09, s: 1.0 },
+      { x: 0.94, y: 0.17, s: 0.75 },
+    ];
+    ctx.save();
+    ctx.strokeStyle = 'rgba(46,26,62,0.85)';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    for (const b of birds) {
+      const cx = b.x * W + this.skyOffset * 0.05;
+      const cy = b.y * H;
+      const w = 18 * b.s;
+      const h = 6 * b.s;
+      ctx.beginPath();
+      ctx.moveTo(cx - w / 2, cy);
+      ctx.quadraticCurveTo(cx - w * 0.15, cy - h, cx, cy);
+      ctx.quadraticCurveTo(cx + w * 0.15, cy - h, cx + w / 2, cy);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // One ridge layer: a sine-sum silhouette, offset by parallax, drawn twice
@@ -328,17 +365,30 @@ export class Renderer {
       const sw = segment.p1.screen.w * 1.1;
       const sh = sw * 0.42;
       if (sw < 8) { ctx.restore(); return; }
-      ctx.fillStyle = '#3a2a1a';
+      // Tiered grandstand: dark base, a warm roof lip that catches the
+      // sun, tier dividers, and the crowd in three seated rows (not a
+      // flat wall of confetti dots).
+      ctx.fillStyle = '#2a1e12';
       ctx.fillRect(sx - sw / 2, sy - sh, sw, sh);
-      // Crowd dots, seeded by segment index so they never move.
+      ctx.fillStyle = '#ffb347';
+      ctx.fillRect(sx - sw / 2, sy - sh, sw, Math.max(1, sh * 0.05));
+      ctx.fillStyle = '#4a3520';
+      ctx.fillRect(sx - sw / 2, sy - sh * 0.66, sw, Math.max(1, sh * 0.04));
+      ctx.fillRect(sx - sw / 2, sy - sh * 0.36, sw, Math.max(1, sh * 0.04));
+      // Crowd in three seated rows, seeded by segment index so they never move.
       const rngSeed = segment.index * 7919 + (sprite.offset < 0 ? 3 : 7);
-      for (let i = 0; i < 42; i++) {
-        const hx = Math.sin(rngSeed * 127.1 + i * 311.7) * 43758.5453;
-        const f1 = hx - Math.floor(hx);
-        const hy = Math.sin(rngSeed * 269.5 + i * 183.3) * 28001.193;
-        const f2 = hy - Math.floor(hy);
-        ctx.fillStyle = ['#d8d4c8', '#ffd23e', '#ff8a7a', '#9ecfff', '#c9b8e8'][i % 5];
-        ctx.fillRect(sx - sw / 2 + f1 * sw * 0.92, sy - sh + f2 * sh * 0.7, Math.max(1, sw * 0.012), Math.max(1, sh * 0.06));
+      const colors = ['#d8d4c8', '#ffd23e', '#ff8a7a', '#9ecfff', '#c9b8e8'];
+      for (let row = 0; row < 3; row++) {
+        const ry = sy - sh * (0.82 - row * 0.28);
+        for (let i = 0; i < 13; i++) {
+          const k = row * 13 + i;
+          const hx = Math.sin(rngSeed * 127.1 + k * 311.7) * 43758.5453;
+          const f1 = hx - Math.floor(hx);
+          const hy = Math.sin(rngSeed * 269.5 + k * 183.3) * 28001.193;
+          const f2 = hy - Math.floor(hy);
+          ctx.fillStyle = colors[k % 5];
+          ctx.fillRect(sx - sw / 2 + (0.04 + f1 * 0.9) * sw, ry + f2 * sh * 0.08, Math.max(1, sw * 0.011), Math.max(1, sh * 0.07));
+        }
       }
     }
     ctx.restore();

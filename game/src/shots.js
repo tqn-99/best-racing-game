@@ -13,10 +13,22 @@ function sceneStart(world) {
 }
 
 function sceneRace(world) {
+  // Mid-race first: lap 2, top 3, on the sunset straight, fast, with a
+  // rival in the visible window. That fills LAST/BEST + LAP TIMES and
+  // reads as a race in progress, not a start from last place. Fall back
+  // to the lap-1 shot if the race ends before the window is hit.
+  if (!tryRaceShot(world, true)) {
+    world.startRace();
+    tryRaceShot(world, false);
+  }
+}
+
+function tryRaceShot(world, midRace) {
   const track = world.track;
   let guard = 0;
   while (guard++ < 30000) {
     world.step(STEP, null, null);
+    if (world.screen === SCREENS.OVER) return false;
     const p = world.player;
     if (world.screen !== SCREENS.RACE) continue;
     const z = ((p.z % track.length) + track.length) % track.length;
@@ -27,8 +39,10 @@ function sceneRace(world) {
     // near the horizon. (The old <4200 check fired on a rival 860 ahead —
     // invisible — and the cover came out with no rival in it.)
     const rivalAhead = world.cars.some((c) => c !== p && c.z - p.z >= 1200 && c.z - p.z <= 3500);
-    if (onSunset && fast && rivalAhead) break;
+    const midOk = !midRace || (p.lap >= 2 && p.rank <= 3);
+    if (onSunset && fast && rivalAhead && midOk) return true;
   }
+  return false;
 }
 
 function sceneGo(world) {
@@ -39,10 +53,28 @@ function sceneGo(world) {
 }
 
 function sceneDuel(world) {
+  // Mid-race first: lap 2, a mild bend, and a pack car in the tight
+  // window (1400–2000, near the racing line) so no spoiler is cut off
+  // at the screen edge. That fills LAST/BEST and reads as a real duel,
+  // not a start. Fall back to the lap-1 shot (original looser window)
+  // if the race ends before the window is hit.
+  // (A "pack" variant — gentle bend, 2+ rivals in the wide window —
+  // was tried and dropped: on a bend the road itself carries the
+  // nearest rival to the screen edge, so a third car ended up cut off
+  // even though the two counted rivals were centred. One clean rival
+  // beats a pack with a defect.)
+  if (!tryDuelShot(world, true)) {
+    world.startRace();
+    tryDuelShot(world, false);
+  }
+}
+
+function tryDuelShot(world, midRace) {
   const track = world.track;
   let guard = 0;
   while (guard++ < 30000) {
     world.step(STEP, null, null);
+    if (world.screen === SCREENS.OVER) return false;
     const p = world.player;
     if (world.screen !== SCREENS.RACE) continue;
     // A MILD bend (curve 1.5–2.5): on a sharp bend the road ahead exits
@@ -51,9 +83,16 @@ function sceneDuel(world) {
     // still tight there.
     const bend = Math.abs(track.curveAhead(p.z, 4));
     const curvy = bend >= 1.5 && bend <= 2.5;
-    const pack = world.cars.some((c) => c !== p && c.z - p.z >= 1100 && c.z - p.z <= 2000);
-    if (curvy && pack) break;
+    // Tight window + near the racing line: a rival at 1100 with a wide
+    // lateral offset renders huge with its spoiler cut off at the edge
+    // (the old duel's ROSE #88). At 1400+ it fits the frame.
+    const pack = midRace
+      ? world.cars.some((c) => c !== p && c.z - p.z >= 1400 && c.z - p.z <= 2000 && Math.abs(c.x) < 0.6)
+      : world.cars.some((c) => c !== p && c.z - p.z >= 1100 && c.z - p.z <= 2000);
+    const midOk = !midRace || p.lap >= 2;
+    if (curvy && pack && midOk) return true;
   }
+  return false;
 }
 
 const SCENES = { start: sceneStart, race: sceneRace, go: sceneGo, duel: sceneDuel };
