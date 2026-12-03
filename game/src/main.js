@@ -51,7 +51,7 @@ if (shotName) {
     acc += dt;
     while (acc >= STEP) {
       acc -= STEP;
-      world.step(STEP, input.drive(), audio);
+      world.step(STEP, input, audio);
       if (world.screen === SCREENS.COUNTDOWN && world.countdownShown !== prevShown) {
         audio.beep(world.countdownShown === 0 ? 880 : 440, 0.15, 0.2);
         prevShown = world.countdownShown;

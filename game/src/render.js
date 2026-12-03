@@ -9,6 +9,7 @@
 import { CONFIG } from './config.js';
 import { SCREENS } from './world.js';
 import { drawSpeedLines } from './particles.js';
+import { drawRivalCar3D, drawPlayerCar3D, drawRivalPlate } from './car3d.js';
 import { clamp, wrap } from './random.js';
 
 const W = CONFIG.VIEW_W;
@@ -251,7 +252,7 @@ export class Renderer {
     for (let i = visible.length - 1; i >= 0; i--) {
       const { segment, fog } = visible[i];
       for (const sprite of segment.sprites) this.drawSprite(sprite, segment, fog);
-      for (const car of segment.cars) this.drawRivalCar(car, segment, fog, trackLength);
+      for (const car of segment.cars) this.drawRivalCar(car, segment, fog, trackLength, world);
       this.drawDust(segment, world);
     }
 
@@ -416,145 +417,45 @@ export class Renderer {
     }
   }
 
-  // ---- cars: one vector rear-view car, drawn at any scale ----
+  // ---- cars: genuine 3D polygonal models (see car3d.js) ----
+  // Rivals are projected with the road's own segment projection; the
+  // player uses a dedicated chase camera. Both share the same low-poly
+  // GT model (body loft + cabin + wheels + rear wing), flat-shaded from
+  // the golden-hour sun with backface culling.
 
-  drawCarShape(ctx, cx, bottomY, w, color, dark, number, opts) {
-    const { tilt = 0, brake = false, flame = false, frame = 0 } = opts;
-    const h = w * 0.54;
-    ctx.save();
-    ctx.translate(cx, bottomY);
-    ctx.rotate(tilt);
-    // Ground shadow.
-    ctx.fillStyle = 'rgba(0,0,0,0.4)';
-    ctx.beginPath();
-    ctx.ellipse(0, -h * 0.02, w * 0.52, h * 0.07, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // Rear wheels.
-    ctx.fillStyle = '#141414';
-    ctx.fillRect(-w * 0.48, -h * 0.3, w * 0.13, h * 0.3);
-    ctx.fillRect(w * 0.35, -h * 0.3, w * 0.13, h * 0.3);
-    // Main body: wide at the bottom, narrower at the roof.
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(-w * 0.5, -h * 0.08);
-    ctx.lineTo(-w * 0.44, -h * 0.62);
-    ctx.lineTo(-w * 0.34, -h * 0.82);
-    ctx.lineTo(w * 0.34, -h * 0.82);
-    ctx.lineTo(w * 0.44, -h * 0.62);
-    ctx.lineTo(w * 0.5, -h * 0.08);
-    ctx.closePath();
-    ctx.fill();
-    // Roof + rear window.
-    ctx.fillStyle = dark;
-    ctx.beginPath();
-    ctx.moveTo(-w * 0.32, -h * 0.8);
-    ctx.lineTo(w * 0.32, -h * 0.8);
-    ctx.lineTo(w * 0.26, -h * 0.58);
-    ctx.lineTo(-w * 0.26, -h * 0.58);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#101418';
-    ctx.beginPath();
-    ctx.moveTo(-w * 0.28, -h * 0.78);
-    ctx.lineTo(w * 0.28, -h * 0.78);
-    ctx.lineTo(w * 0.23, -h * 0.6);
-    ctx.lineTo(-w * 0.23, -h * 0.6);
-    ctx.closePath();
-    ctx.fill();
-    // Sky reflection streak on the window (short, top-left, subtle).
-    ctx.strokeStyle = 'rgba(255,179,71,0.55)';
-    ctx.lineWidth = Math.max(1, w * 0.012);
-    ctx.beginPath();
-    ctx.moveTo(-w * 0.2, -h * 0.66);
-    ctx.lineTo(-w * 0.08, -h * 0.75);
-    ctx.stroke();
-    // Spoiler with end plates + struts to the roof.
-    ctx.fillStyle = dark;
-    ctx.fillRect(-w * 0.56, -h * 0.98, w * 1.12, h * 0.07);
-    ctx.fillRect(-w * 0.56, -h * 0.98, w * 0.05, h * 0.22);
-    ctx.fillRect(w * 0.51, -h * 0.98, w * 0.05, h * 0.22);
-    ctx.fillRect(-w * 0.24, -h * 0.92, w * 0.05, h * 0.12);
-    ctx.fillRect(w * 0.19, -h * 0.92, w * 0.05, h * 0.12);
-    // Tail lights (bright under braking).
-    ctx.fillStyle = brake ? '#ff3b2a' : '#c22e14';
-    if (brake) {
-      ctx.shadowColor = '#ff3b2a';
-      ctx.shadowBlur = w * 0.06;
-    }
-    ctx.fillRect(-w * 0.42, -h * 0.42, w * 0.2, h * 0.07);
-    ctx.fillRect(w * 0.22, -h * 0.42, w * 0.2, h * 0.07);
-    ctx.shadowBlur = 0;
-    // Diffuser + exhausts.
-    ctx.fillStyle = '#1c1c22';
-    ctx.fillRect(-w * 0.3, -h * 0.16, w * 0.6, h * 0.1);
-    ctx.fillStyle = '#888888';
-    ctx.fillRect(-w * 0.2, -h * 0.1, w * 0.06, h * 0.05);
-    ctx.fillRect(w * 0.14, -h * 0.1, w * 0.06, h * 0.05);
-    if (flame) {
-      const fl = (0.5 + 0.5 * Math.sin(frame * 0.9)) * h * 0.22 + h * 0.08;
-      ctx.fillStyle = '#ff9d2e';
-      ctx.beginPath();
-      ctx.moveTo(-w * 0.2, -h * 0.06);
-      ctx.lineTo(-w * 0.17, -h * 0.06 + fl);
-      ctx.lineTo(-w * 0.14, -h * 0.06);
-      ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(w * 0.14, -h * 0.06);
-      ctx.lineTo(w * 0.17, -h * 0.06 + fl);
-      ctx.lineTo(w * 0.2, -h * 0.06);
-      ctx.closePath();
-      ctx.fill();
-    }
-    // Number plate.
-    if (w > 60) {
-      ctx.fillStyle = '#f2efe4';
-      roundRect(ctx, -w * 0.11, -h * 0.4, w * 0.22, h * 0.2, w * 0.02);
-      ctx.fill();
-      ctx.fillStyle = '#141414';
-      ctx.font = `bold ${Math.round(h * 0.16)}px Arial`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(number), 0, -h * 0.29);
-    }
-    ctx.restore();
-  }
-
-  drawRivalCar(car, segment, fog, trackLength) {
+  drawRivalCar(car, segment, fog, trackLength, world) {
     const ctx = this.ctx;
-    // Normalise the car's z the same way the camera z is normalised: a car
-    // on the grid has a negative z while its segment's world z is ~112000,
-    // so the raw difference would place it hundreds of segments away.
+    // Ground shadow under the rival (a soft ellipse on the road).
     const cz = wrap(car.z, trackLength);
     const t = clamp((cz - segment.p1.world.z) / SEG_LEN, 0, 1);
     const sx = segment.p1.screen.x + (segment.p2.screen.x - segment.p1.screen.x) * t
       + car.x * (segment.p1.screen.w + (segment.p2.screen.w - segment.p1.screen.w) * t);
     const sy = segment.p1.screen.y + (segment.p2.screen.y - segment.p1.screen.y) * t;
-    const w = (segment.p1.screen.w + (segment.p2.screen.w - segment.p1.screen.w) * t) * 0.46;
+    const w = (segment.p1.screen.w + (segment.p2.screen.w - segment.p1.screen.w) * t) * 0.5;
     if (!isFinite(w) || !isFinite(sx) || !isFinite(sy) || w < 4 || w > W * 2 || sy < -50 || sy > H + 50) return;
     ctx.save();
-    ctx.globalAlpha = 1 - fog * 0.55;
-    this.drawCarShape(ctx, sx, sy, w, car.color, car.dark, car.number, {
-      tilt: 0, brake: car.braking, flame: car.throttle && car.speed > 1000, frame: 0,
-    });
+    ctx.globalAlpha = (1 - fog * 0.55) * 0.5;
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy - 2, w * 0.52, Math.max(2, w * 0.05), 0, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
+    drawRivalCar3D(ctx, car, segment, fog, world.track, world.frame);
+    drawRivalPlate(ctx, car, world.track);
   }
 
   drawPlayerCar(world) {
-    const p = world.player;
     const ctx = this.ctx;
-    const w = 300;
+    // Ground shadow under the hero car.
+    const p = world.player;
     const cx = W / 2 - p.x * 26;
-    const bottomY = H - 26;
-    const steer = world.autopilot ? 0 : 0; // tilt from drift + curve below
-    const tilt = clamp((p.drifting ? (p.x > 0 ? 1 : -1) * 0.09 : 0) + (world.track.findSegment(p.z).curve * 0.012), -0.12, 0.12);
-    this.drawCarShape(ctx, cx, bottomY, w, p.color, p.dark, p.number, {
-      tilt,
-      brake: p.braking,
-      flame: p.throttle && p.speed > 500,
-      frame: world.frame,
-    });
-    void steer;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(cx, H - 30, 190, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    drawPlayerCar3D(ctx, world, world.frame);
   }
 
   // ---- HUD ----
@@ -761,3 +662,4 @@ export class Renderer {
     ctx.restore();
   }
 }
+

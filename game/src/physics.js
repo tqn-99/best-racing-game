@@ -11,6 +11,7 @@ import { clamp } from './random.js';
 export function makeCar(def, slot, speedFactor) {
   return {
     def,
+    slot,                 // grid slot 0..5 (drives the 3D model variant)
     name: def.name,
     color: def.color,
     dark: def.dark,
@@ -31,6 +32,7 @@ export function makeCar(def, slot, speedFactor) {
     offroad: false,
     braking: false,
     throttle: false,
+    steer: 0,             // last steering input (-1..1), drives the 3D yaw
     wobblePhase: slot * 1.7,
   };
 }
@@ -54,6 +56,7 @@ export function stepPlayer(car, input, track, dt, fx) {
   // crawled off the road can still steer back (no low-speed soft-lock).
   const dx = dt * 2 * Math.max(speedPercent, 0.3);
   const steer = input.steer;
+  car.steer = steer; // kept for the 3D model's drift yaw
   car.x += dx * steer * CONFIG.STEER_RATE * 0.55;
   car.x -= dx * speedPercent * curve * CONFIG.CENTRIFUGAL;
 
